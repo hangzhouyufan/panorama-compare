@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>全景图对比查看器</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <h1>全景图对比查看器</h1>
+            <p>上传两张 360 equirectangular 全景图，左右同步或分别查看。</p>
+          </div>
+        </div>
+        <div class="toolbar" aria-label="查看控制">
+          <button id="syncToggle" class="tool-button active" type="button" aria-pressed="true" title="同步或解绑左右视角">
+            <span class="button-icon" aria-hidden="true">↔</span>
+            <span class="button-text">同步</span>
+          </button>
+          <button id="resetView" class="tool-button" type="button" title="重置左右视角">
+            <span class="button-icon" aria-hidden="true">⌂</span>
+            <span class="button-text">重置</span>
+          </button>
+          <label class="zoom-control" title="调整视野">
+            <span>视野</span>
+            <input id="fovSlider" type="range" min="35" max="95" value="70" />
+          </label>
+        </div>
+      </header>
+
+      <section class="upload-row" aria-label="上传全景图">
+        <label class="upload-tile" for="leftUpload">
+          <input id="leftUpload" type="file" accept="image/*" />
+          <span class="upload-label">左侧全景图</span>
+          <strong id="leftName">选择图片</strong>
+        </label>
+        <label class="upload-tile" for="rightUpload">
+          <input id="rightUpload" type="file" accept="image/*" />
+          <span class="upload-label">右侧全景图</span>
+          <strong id="rightName">选择图片</strong>
+        </label>
+      </section>
+
+      <section class="viewer-grid" aria-label="全景图对比区域">
+        <article class="viewer-pane" aria-labelledby="leftTitle">
+          <div class="pane-head">
+            <h2 id="leftTitle">左侧</h2>
+            <span id="leftStatus">等待上传</span>
+          </div>
+          <canvas id="leftCanvas"></canvas>
+          <div class="drop-hint" data-target="leftUpload">拖放图片到这里</div>
+        </article>
+        <article class="viewer-pane" aria-labelledby="rightTitle">
+          <div class="pane-head">
+            <h2 id="rightTitle">右侧</h2>
+            <span id="rightStatus">等待上传</span>
+          </div>
+          <canvas id="rightCanvas"></canvas>
+          <div class="drop-hint" data-target="rightUpload">拖放图片到这里</div>
+        </article>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
