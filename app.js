@@ -1,39 +1,3 @@
-const VERTEX_SHADER = `
-  attribute vec3 aPosition;
-  varying vec3 vPosition;
-  uniform mat4 uProjection;
-  uniform mat4 uView;
-
-  void main() {
-    vPosition = aPosition;
-    gl_Position = uProjection * uView * vec4(aPosition, 1.0);
-  }
-`;
-
-const FRAGMENT_SHADER = `
-  precision mediump float;
-  varying vec3 vPosition;
-  uniform sampler2D uTexture;
-  uniform bool uHasTexture;
-
-  const float PI = 3.141592653589793;
-
-  void main() {
-    if (!uHasTexture) {
-      float band = 0.5 + 0.5 * sin(atan(vPosition.z, vPosition.x) * 10.0);
-      vec3 base = mix(vec3(0.055, 0.06, 0.07), vec3(0.12, 0.14, 0.16), band);
-      gl_FragColor = vec4(base, 1.0);
-      return;
-    }
-
-    vec3 dir = normalize(vPosition);
-    float lon = atan(dir.z, dir.x);
-    float lat = asin(clamp(dir.y, -1.0, 1.0));
-    vec2 uv = vec2(0.5 - lon / (2.0 * PI), 0.5 - lat / PI);
-    gl_FragColor = texture2D(uTexture, uv);
-  }
-`;
-
 const state = {
   linked: true,
   fov: 70,
@@ -43,67 +7,19 @@ const state = {
 class PanoramaViewer {
   constructor(options) {
     this.canvas = options.canvas;
+    this.context = this.canvas.getContext("2d", { alpha: false });
     this.pane = options.pane;
     this.status = options.status;
     this.name = options.name;
     this.yaw = 0;
     this.pitch = 0;
-    this.texture = null;
-    this.hasTexture = false;
+    this.source = null;
     this.isDragging = false;
     this.lastPointer = { x: 0, y: 0 };
 
-    this.gl = this.canvas.getContext("webgl", { antialias: true });
-    if (!this.gl) {
-      this.status.textContent = "浏览器不支持 WebGL";
-      return;
-    }
-
-    this.initProgram();
-    this.initGeometry();
     this.bindPointerEvents();
     this.resize();
     this.render();
-  }
-
-  initProgram() {
-    const gl = this.gl;
-    const vertexShader = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
-    const program = gl.createProgram();
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
-
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) || "WebGL program link failed");
-    }
-
-    this.program = program;
-    this.locations = {
-      position: gl.getAttribLocation(program, "aPosition"),
-      projection: gl.getUniformLocation(program, "uProjection"),
-      view: gl.getUniformLocation(program, "uView"),
-      texture: gl.getUniformLocation(program, "uTexture"),
-      hasTexture: gl.getUniformLocation(program, "uHasTexture"),
-    };
-  }
-
-  initGeometry() {
-    const gl = this.gl;
-    const { vertices, indices } = createSphere(80, 40);
-    this.indexCount = indices.length;
-
-    this.vertexBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
-
-    this.indexBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
-
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.DEPTH_TEST);
   }
 
   bindPointerEvents() {
@@ -119,7 +35,7 @@ class PanoramaViewer {
       const dx = event.clientX - this.lastPointer.x;
       const dy = event.clientY - this.lastPointer.y;
       this.lastPointer = { x: event.clientX, y: event.clientY };
-      this.setView(this.yaw - dx * 0.005, this.pitch + dy * 0.005, true);
+      this.setView(this.yaw - dx * 0.006, this.pitch + dy * 0.006, true);
     });
 
     this.canvas.addEventListener("pointerup", (event) => {
@@ -131,8 +47,7 @@ class PanoramaViewer {
       "wheel",
       (event) => {
         event.preventDefault();
-        const nextFov = clamp(state.fov + Math.sign(event.deltaY) * 4, 35, 95);
-        setFov(nextFov);
+        setFov(clamp(state.fov + Math.sign(event.deltaY) * 4, 35, 95));
       },
       { passive: false },
     );
@@ -152,73 +67,94 @@ class PanoramaViewer {
 
   async loadFile(file) {
     if (!file) return;
-    const image = await loadImage(URL.createObjectURL(file));
-    this.setTexture(image);
-    this.hasTexture = true;
-    this.name.textContent = file.name;
-    this.status.textContent = file.name;
-    this.pane.classList.add("has-image");
-    this.render();
-  }
+    this.status.textContent = "loading...";
+    const objectUrl = URL.createObjectURL(file);
 
-  setTexture(image) {
-    const gl = this.gl;
-    if (this.texture) gl.deleteTexture(this.texture);
-
-    this.texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    try {
+      const image = await loadImage(objectUrl);
+      this.source = extractPanoramaPixels(image);
+      this.name.textContent = file.name;
+      this.status.textContent = this.source.wasResized ? `${file.name} (resized)` : file.name;
+      this.pane.classList.add("has-image");
+      this.render();
+    } catch (error) {
+      this.source = null;
+      this.status.textContent = "load failed";
+      console.error(error);
+      this.render();
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 
   resize() {
-    if (!this.gl) return;
-    const width = Math.max(1, this.canvas.clientWidth);
-    const height = Math.max(1, this.canvas.clientHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const displayWidth = Math.floor(width * dpr);
-    const displayHeight = Math.floor(height * dpr);
+    const displayWidth = Math.max(1, this.canvas.clientWidth);
+    const displayHeight = Math.max(1, this.canvas.clientHeight);
+    const width = Math.min(960, Math.floor(displayWidth * dpr));
+    const height = Math.min(640, Math.floor(displayHeight * dpr));
 
-    if (this.canvas.width !== displayWidth || this.canvas.height !== displayHeight) {
-      this.canvas.width = displayWidth;
-      this.canvas.height = displayHeight;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
     }
 
-    this.gl.viewport(0, 0, displayWidth, displayHeight);
     this.render();
   }
 
   render() {
-    const gl = this.gl;
-    if (!gl) return;
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    if (!width || !height) return;
 
-    gl.clearColor(0.035, 0.038, 0.043, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.program);
-
-    const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    const projection = perspective((state.fov * Math.PI) / 180, aspect, 0.1, 100);
-    const view = viewMatrix(this.yaw, this.pitch);
-
-    gl.uniformMatrix4fv(this.locations.projection, false, projection);
-    gl.uniformMatrix4fv(this.locations.view, false, view);
-    gl.uniform1i(this.locations.hasTexture, this.hasTexture ? 1 : 0);
-
-    if (this.texture) {
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.uniform1i(this.locations.texture, 0);
+    if (!this.source) {
+      drawPlaceholder(this.context, width, height);
+      return;
     }
 
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
-    gl.enableVertexAttribArray(this.locations.position);
-    gl.vertexAttribPointer(this.locations.position, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+    const output = this.context.createImageData(width, height);
+    const outputData = output.data;
+    const { data, width: sourceWidth, height: sourceHeight } = this.source;
+    const aspect = width / height;
+    const tanFov = Math.tan((state.fov * Math.PI) / 360);
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+
+    for (let y = 0; y < height; y += 1) {
+      const ny = (1 - (2 * (y + 0.5)) / height) * tanFov;
+
+      for (let x = 0; x < width; x += 1) {
+        const nx = ((2 * (x + 0.5)) / width - 1) * tanFov * aspect;
+        const invLen = 1 / Math.hypot(nx, ny, 1);
+        const rx = nx * invLen;
+        const ry = ny * invLen;
+        const rz = invLen;
+
+        const px = rx;
+        const py = ry * cp - rz * sp;
+        const pz = ry * sp + rz * cp;
+        const wx = px * cy + pz * sy;
+        const wy = py;
+        const wz = -px * sy + pz * cy;
+
+        let u = 0.5 + Math.atan2(wx, wz) / (2 * Math.PI);
+        u -= Math.floor(u);
+        const v = clamp(0.5 - Math.asin(clamp(wy, -1, 1)) / Math.PI, 0, 1);
+        const sx = Math.min(sourceWidth - 1, Math.max(0, Math.floor(u * sourceWidth)));
+        const syi = Math.min(sourceHeight - 1, Math.max(0, Math.floor(v * sourceHeight)));
+        const sourceIndex = (syi * sourceWidth + sx) * 4;
+        const outputIndex = (y * width + x) * 4;
+
+        outputData[outputIndex] = data[sourceIndex];
+        outputData[outputIndex + 1] = data[sourceIndex + 1];
+        outputData[outputIndex + 2] = data[sourceIndex + 2];
+        outputData[outputIndex + 3] = 255;
+      }
+    }
+
+    this.context.putImageData(output, 0, 0);
   }
 }
 
@@ -295,95 +231,42 @@ function setFov(value) {
   viewers.forEach((viewer) => viewer.render());
 }
 
-function compileShader(gl, type, source) {
-  const shader = gl.createShader(type);
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(shader) || "WebGL shader compile failed");
-  }
-
-  return shader;
+function extractPanoramaPixels(image) {
+  const originalWidth = image.naturalWidth || image.width;
+  const originalHeight = image.naturalHeight || image.height;
+  const maxWidth = 4096;
+  const scale = originalWidth > maxWidth ? maxWidth / originalWidth : 1;
+  const width = Math.max(1, Math.round(originalWidth * scale));
+  const height = Math.max(1, Math.round(originalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  context.drawImage(image, 0, 0, width, height);
+  const imageData = context.getImageData(0, 0, width, height);
+  return {
+    data: imageData.data,
+    width,
+    height,
+    wasResized: scale < 1,
+  };
 }
 
-function createSphere(widthSegments, heightSegments) {
-  const vertices = [];
-  const indices = [];
+function drawPlaceholder(context, width, height) {
+  const gradient = context.createLinearGradient(0, 0, width, height);
+  gradient.addColorStop(0, "#111418");
+  gradient.addColorStop(1, "#08090a");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, width, height);
 
-  for (let y = 0; y <= heightSegments; y += 1) {
-    const v = y / heightSegments;
-    const phi = v * Math.PI;
-
-    for (let x = 0; x <= widthSegments; x += 1) {
-      const u = x / widthSegments;
-      const theta = u * Math.PI * 2;
-      vertices.push(
-        Math.sin(phi) * Math.cos(theta),
-        Math.cos(phi),
-        Math.sin(phi) * Math.sin(theta),
-      );
-    }
+  context.strokeStyle = "rgba(255,255,255,0.06)";
+  context.lineWidth = 1;
+  for (let x = 0; x < width; x += 44) {
+    context.beginPath();
+    context.moveTo(x, 0);
+    context.lineTo(x, height);
+    context.stroke();
   }
-
-  for (let y = 0; y < heightSegments; y += 1) {
-    for (let x = 0; x < widthSegments; x += 1) {
-      const a = y * (widthSegments + 1) + x;
-      const b = a + widthSegments + 1;
-      indices.push(a, b, a + 1, b, b + 1, a + 1);
-    }
-  }
-
-  return { vertices, indices };
-}
-
-function perspective(fovy, aspect, near, far) {
-  const f = 1 / Math.tan(fovy / 2);
-  const range = 1 / (near - far);
-  return new Float32Array([
-    f / aspect,
-    0,
-    0,
-    0,
-    0,
-    f,
-    0,
-    0,
-    0,
-    0,
-    (near + far) * range,
-    -1,
-    0,
-    0,
-    near * far * range * 2,
-    0,
-  ]);
-}
-
-function viewMatrix(yaw, pitch) {
-  const cy = Math.cos(yaw);
-  const sy = Math.sin(yaw);
-  const cp = Math.cos(pitch);
-  const sp = Math.sin(pitch);
-
-  return new Float32Array([
-    cy,
-    sy * sp,
-    sy * cp,
-    0,
-    0,
-    cp,
-    -sp,
-    0,
-    -sy,
-    cy * sp,
-    cy * cp,
-    0,
-    0,
-    0,
-    0,
-    1,
-  ]);
 }
 
 function loadImage(src) {
