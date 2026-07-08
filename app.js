@@ -29,7 +29,7 @@ const FRAGMENT_SHADER = `
     vec3 dir = normalize(vPosition);
     float lon = atan(dir.z, dir.x);
     float lat = asin(clamp(dir.y, -1.0, 1.0));
-    vec2 uv = vec2(0.5 - lon / (2.0 * PI), 0.5 + lat / PI);
+    vec2 uv = vec2(0.5 - lon / (2.0 * PI), 0.5 - lat / PI);
     gl_FragColor = texture2D(uTexture, uv);
   }
 `;
@@ -102,8 +102,7 @@ class PanoramaViewer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.indexBuffer);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
 
-    gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.FRONT);
+    gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
   }
 
